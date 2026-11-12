@@ -1,0 +1,4 @@
+{
+  "FpsLimit": { "type": "dword", "value": 144 },
+  "Preset": { "type": "string", "value": "performance" }
+}

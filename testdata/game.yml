@@ -1,0 +1,62 @@
+# Example manifest used by the tests (real Cyberpunk 2077 store ids, fake payload).
+schema: 1
+id: example-game
+name: Example Game
+online: false
+gameVersion: ">=2.3"
+stores:
+  steam: { appid: 1091500 }
+  epic: { appName: Ginger, catalogItemId: 5beededaad9743df90e8f07d92df153f }
+  gog: { id: "1423049311" }
+detect:
+  exe: bin/x64/Cyberpunk2077.exe
+processes: [Cyberpunk2077.exe]
+variants: [default, performance]
+files:
+  - src: configs/{variant}/user.ini
+    target: "{GAME_DIR}/engine/config/platform/pc/user.ini"
+    format: ini
+    strategy: merge
+    survivesPatch: false
+  - src: configs/UserSettings.json
+    target: "{LOCALAPPDATA}/CD Projekt Red/Cyberpunk 2077/UserSettings.json"
+    format: json
+    strategy: merge
+    readOnly: true
+    cloudSynced: true
+  - src: configs/autoexec.cfg
+    target: "{DOCUMENTS}/Example Game/autoexec.cfg"
+    format: kv
+    strategy: merge
+  - src: configs/settings.xml
+    target: "{SAVED_GAMES}/Example Game/settings.xml"
+    format: xml
+    strategy: merge
+  - src: configs/readme.txt
+    target: "{GAME_DIR}/GCO-README.txt"
+    format: opaque
+    strategy: create-if-missing
+  - src: configs/registry.json
+    target: HKCU/Software/gaming-configs-overdrive-test/example
+    format: registry
+    strategy: merge
+    variants: [performance]
+mods:
+  layout: [r6/, bin/x64/plugins/]
+  items:
+    - id: gco-tweaks
+      name: GCO Tweaks
+      version: "1.0.0"
+      source: { type: local }
+      license: MIT
+      distribute: bundle
+    - id: cet
+      name: Cyber Engine Tweaks
+      version: "1.35.0"
+      source: { type: github, repo: maximegmd/CyberEngineTweaks }
+      license: MIT
+      distribute: link
+      optional: true
+notes:
+  launchOptions: "--launcher-skip -skipStartScreen"
+  linux: "Use Proton Experimental."

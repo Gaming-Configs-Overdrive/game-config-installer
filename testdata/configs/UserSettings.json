@@ -1,0 +1,5 @@
+{
+  "data": [
+    { "group_name": "/graphics/basic", "options": [ { "name": "VSync", "value": false } ] }
+  ]
+}
