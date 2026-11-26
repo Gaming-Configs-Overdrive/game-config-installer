@@ -49,6 +49,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	dryRun := fs.Bool("dry-run", false, "show the plan only, change nothing")
 	gameDir := fs.String("game-dir", "", "game directory (skips store detection)")
 	manifestPath := fs.String("manifest", "", "path to game.yml (default: next to the binary, else current directory)")
+	modPayloads := fs.String("mod-payloads", "", "directory containing extracted linked mods, grouped by manifest mod ID")
 	yes := fs.Bool("yes", false, "do not ask for confirmation")
 	store := fs.String("store", "", "only use this store: steam|epic|gog|xbox")
 	steamUser := fs.String("steam-user", "", "Steam userdata id when several users exist")
@@ -85,8 +86,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "invalid --store %q\n", *store)
 		return exitUsage
 	}
+	if *modPayloads != "" && cmd != "install" {
+		fmt.Fprintln(stderr, "--mod-payloads is only valid for install")
+		return exitUsage
+	}
 
-	err := execute(cmd, opts{variant: *variant, dryRun: *dryRun, gameDir: *gameDir, manifest: *manifestPath, yes: *yes, store: *store, steamUser: *steamUser}, stdin, stdout)
+	err := execute(cmd, opts{variant: *variant, dryRun: *dryRun, gameDir: *gameDir, manifest: *manifestPath, yes: *yes, store: *store, steamUser: *steamUser, modPayloads: *modPayloads}, stdin, stdout)
 	switch {
 	case err == nil:
 		return exitOK
@@ -110,6 +115,7 @@ type opts struct {
 	dryRun                     bool
 	yes                        bool
 	store, steamUser           string
+	modPayloads                string
 }
 
 // defaultManifest prefers game.yml next to the binary, then the working directory.
@@ -135,7 +141,7 @@ func execute(cmd string, o opts, stdin io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	s := &install.Session{M: m, StateDir: stateDir, Yes: o.yes, In: bufio.NewReader(stdin), Out: out}
+	s := &install.Session{M: m, StateDir: stateDir, ModPayloads: o.modPayloads, Yes: o.yes, In: bufio.NewReader(stdin), Out: out}
 	dopts := detect.Options{Store: o.store, GameDir: o.gameDir, SteamUser: o.steamUser}
 
 	switch cmd {

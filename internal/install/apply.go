@@ -191,6 +191,11 @@ func (s *Session) Apply(variant string, acts []Action) error {
 			continue
 		}
 		e = Entry{Kind: a.Kind, Target: a.Target, NewSHA: sum(a.Content)}
+		if a.Kind == "mod" {
+			if err := checkModTarget(s.R.GameDir, a.Target); err != nil {
+				return fail(err)
+			}
+		}
 		old, err := readOptional(a.Target)
 		if err != nil {
 			return fail(err)
@@ -254,6 +259,12 @@ func (s *Session) restoreRecord(rec *Record) error {
 				}
 			}
 			continue
+		}
+		if e.Kind == "mod" {
+			if err := checkModTarget(rec.GameDir, e.Target); err != nil {
+				errs = append(errs, err)
+				continue
+			}
 		}
 		if e.Existed {
 			b, err := os.ReadFile(filepath.Join(s.StateDir, e.Backup))

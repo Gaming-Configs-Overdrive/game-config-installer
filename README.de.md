@@ -2,7 +2,7 @@
 
 > [English Readme here](./README.md)
 
-`gco-install` spielt die Configs und mitgelieferten Mods eines
+`gco-install` spielt die Configs und vorbereiteten Mods eines
 [Gaming-Configs-Overdrive](https://github.com/Gaming-Configs-Overdrive)-Spiel-Repos ein.
 Es liest die `game.yml` des Repos, findet das Spiel, zeigt einen Plan, sichert jede
 berührte Datei und kann den letzten Install exakt zurückdrehen. Es liegt in jeder
@@ -28,12 +28,32 @@ gco-install [install|restore|status|detect] [Flags]
   --dry-run          nur den Plan zeigen
   --game-dir PFAD    Spielordner, überspringt die Store-Erkennung
   --manifest PFAD    game.yml (Standard: neben dem Binary, sonst aktueller Ordner)
+  --mod-payloads ORDNER entpackte verlinkte Mods nach Mod-ID
   --store S          nur steam | epic | gog | xbox
   --steam-user ID    Steam-userdata-ID bei mehreren Konten
   --yes              keine Rückfragen
 ```
 
 Exit-Codes: `0` ok, `1` Fehler, `2` Aufruf, `3` Spiel nicht gefunden, `4` Spiel läuft, `5` abgebrochen.
+
+## Verlinkte Mods installieren
+
+Lade die Mods aus ihren Originalquellen oder verwende das Vorbereitungsskript
+des Spiel-Repos. Entpacke jeden Mod in einem separaten Ordner unter seiner ID
+aus `game.yml`. Die Pfade darin sind relativ zum Spielordner. Aus
+`payloads/beispiel-mod/mods/BeispielMod/plugin.dll` wird
+`{GAME_DIR}/mods/BeispielMod/plugin.dll`.
+
+```text
+gco-install install --mod-payloads payloads --dry-run
+gco-install install --mod-payloads payloads
+```
+
+Lege alle erforderlichen verlinkten Mods bereit. Fehlende optionale Mods
+werden übersprungen. Pfade außerhalb von `mods.layout`, Symlinks und
+Zielkonflikte führen zum Abbruch. Installation und Wiederherstellung nutzen
+die regulären Backups. Hinweise zu Mod-Loadern und Aktivierung stehen in der
+Spiel-README. Ohne den Parameter zeigt der Installer die Originalquellen an.
 
 ## Ablauf
 
@@ -52,7 +72,7 @@ Exit-Codes: `0` ok, `1` Fehler, `2` Aufruf, `3` Spiel nicht gefunden, `4` Spiel 
    muss im Root seiner Variable bleiben, `src` im Manifest-Ordner.
 3. **Plan**: pro Datei Ziel, Strategie, neu/ändern und Warnungen (`cloudSynced`,
    `survivesPatch: false`, `onlineRisk`, `readOnly`), dazu Startoptionen, Linux-Hinweise
-   und selbst herunterzuladende Mods (`distribute: link`).
+   und vorbereitete Mods oder ihre Originalquellen (`distribute: link`).
 4. **Anwenden** (nach Bestätigung; verweigert, solange ein Prozess aus `processes` läuft):
    Backup nach `<state>/backups/<Zeitstempel>/`, Eintrag in `<state>/state.json`, atomares
    Schreiben (Temp-Datei + Rename), Schreibschutz laut Manifest, SHA-256-Prüfung. Jeder

@@ -149,3 +149,80 @@ func TestRejectsTraversalAndUsage(t *testing.T) {
 	t.Setenv(paths.OverrideEnv, filepath.Join(tmp, "o"))
 	gco(t, exitNotFound, "install", "--manifest", m, "--store", "gog", "--yes")
 }
+
+func TestInstallStagedMods(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv(paths.OverrideEnv, filepath.Join(tmp, "roots"))
+	game := filepath.Join(tmp, "game")
+	put(t, filepath.Join(game, "game.exe"), "", 0o644)
+	manifest := filepath.Join(tmp, "game.yml")
+	put(t, manifest, `schema: 1
+id: staged-game
+name: Staged Game
+online: false
+detect: {exe: game.exe}
+files: []
+mods:
+  layout: [mods]
+  items:
+    - id: core
+      name: Core
+      source: {type: url, url: "https://example.com/core"}
+      license: upstream
+      distribute: link
+    - id: addon
+      name: Addon
+      source: {type: url, url: "https://example.com/addon"}
+      license: upstream
+      distribute: link
+      optional: true
+`, 0o644)
+	payloads := filepath.Join(tmp, "payloads")
+	base := []string{"--game-dir", game, "--manifest", manifest}
+	staged := append(append([]string{}, base...), "--mod-payloads", payloads)
+	target := filepath.Join(game, "mods", "core.dll")
+	put(t, target, "original", 0o644)
+	put(t, filepath.Join(payloads, "core", "mods", "core.dll"), "replacement", 0o644)
+
+	out := gco(t, exitOK, append([]string{"install", "--dry-run"}, base...)...)
+	if !strings.Contains(out, "https://example.com/core") {
+		t.Fatalf("missing upstream link:\n%s", out)
+	}
+	out = gco(t, exitOK, append([]string{"install", "--dry-run"}, staged...)...)
+	if !strings.Contains(out, target) || strings.Contains(out, "https://example.com/core") {
+		t.Fatalf("staged mod should appear in the plan only as files:\n%s", out)
+	}
+	if got := read(t, target); got != "original" {
+		t.Fatalf("dry run replaced target: %q", got)
+	}
+	gco(t, exitOK, append([]string{"install", "--yes"}, staged...)...)
+	if got := read(t, target); got != "replacement" {
+		t.Fatalf("installed contents = %q", got)
+	}
+	gco(t, exitOK, append([]string{"restore", "--yes"}, base...)...)
+	if got := read(t, target); got != "original" {
+		t.Fatalf("restored contents = %q", got)
+	}
+
+	bad := filepath.Join(payloads, "addon", "outside.txt")
+	put(t, bad, "outside", 0o644)
+	out = gco(t, exitError, append([]string{"install", "--yes"}, staged...)...)
+	if !strings.Contains(out, "outside mods.layout") || read(t, target) != "original" {
+		t.Fatalf("out-of-layout payload was not rejected safely:\n%s", out)
+	}
+	if err := os.Remove(bad); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(payloads, "addon", "mods", "core.dll"), "duplicate", 0o644)
+	out = gco(t, exitError, append([]string{"install", "--yes"}, staged...)...)
+	if !strings.Contains(out, "duplicate mod target") || read(t, target) != "original" {
+		t.Fatalf("colliding payload was not rejected safely:\n%s", out)
+	}
+	if err := os.Remove(filepath.Join(payloads, "core", "mods", "core.dll")); err != nil {
+		t.Fatal(err)
+	}
+	out = gco(t, exitError, append([]string{"install", "--dry-run"}, staged...)...)
+	if !strings.Contains(out, "core") || !strings.Contains(out, "no files") {
+		t.Fatalf("empty required package was not rejected:\n%s", out)
+	}
+}

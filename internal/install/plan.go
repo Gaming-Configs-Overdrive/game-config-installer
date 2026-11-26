@@ -29,13 +29,14 @@ var (
 
 // Session bundles everything one command needs.
 type Session struct {
-	M        *manifest.Manifest
-	R        *detect.Result
-	Roots    *paths.Roots
-	StateDir string
-	Yes      bool
-	In       *bufio.Reader
-	Out      io.Writer
+	M           *manifest.Manifest
+	R           *detect.Result
+	Roots       *paths.Roots
+	StateDir    string
+	ModPayloads string // optional directory containing extracted linked mods
+	Yes         bool
+	In          *bufio.Reader
+	Out         io.Writer
 }
 
 // Action is one planned change.
@@ -184,7 +185,7 @@ func (s *Session) Plan(variant string) ([]Action, error) {
 		pending[key(a.Target)] = a.Content
 		acts = append(acts, a)
 	}
-	mods, err := s.planMods(current)
+	mods, err := s.planMods(current, pending)
 	if err != nil {
 		return nil, err
 	}
@@ -223,43 +224,80 @@ func fileWarnings(f manifest.File) []string {
 	return w
 }
 
-// planMods copies bundled mods/<id>/** to {GAME_DIR}/**, restricted to mods.layout.
-func (s *Session) planMods(current func(string) ([]byte, error)) ([]Action, error) {
+// planMods applies bundled and user-provided mods under the same layout restrictions.
+func (s *Session) planMods(current func(string) ([]byte, error), pending map[string][]byte) ([]Action, error) {
+	var staged *os.Root
+	if s.ModPayloads != "" {
+		var err error
+		staged, err = os.OpenRoot(s.ModPayloads)
+		if err != nil {
+			return nil, fmt.Errorf("mod payloads: %w", err)
+		}
+		defer staged.Close()
+	}
 	if s.M.Mods == nil {
+		if staged != nil {
+			return nil, fmt.Errorf("manifest has no linked mods to install")
+		}
 		return nil, nil
 	}
 	var acts []Action
+	seen := make(map[string]bool, len(pending))
+	for target := range pending {
+		seen[strings.ToLower(target)] = true
+	}
+	stagedCount := 0
 	for _, it := range s.M.Mods.Items {
-		if it.Distribute != "bundle" {
+		source := "bundled"
+		var payload fs.FS
+		var info fs.FileInfo
+		var err error
+		switch {
+		case it.Distribute == "bundle":
+			base := filepath.Join(s.M.Dir, "mods")
+			payload = os.DirFS(base)
+			info, err = os.Lstat(filepath.Join(base, it.ID))
+		case staged != nil && it.Distribute == "link":
+			source, payload = "staged", staged.FS()
+			info, err = staged.Lstat(it.ID)
+			if it.Optional && errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+		default:
 			continue
 		}
-		base := filepath.Join(s.M.Dir, "mods", it.ID)
-		if fi, err := os.Stat(base); err != nil || !fi.IsDir() {
-			return nil, fmt.Errorf("bundled mod %s: %s is missing", it.ID, base)
+		if err != nil {
+			return nil, fmt.Errorf("%s mod %s: %w", source, it.ID, err)
 		}
-		err := filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
+		if !info.IsDir() {
+			return nil, fmt.Errorf("%s mod %s: expected a real directory", source, it.ID)
+		}
+		before := len(acts)
+		err = fs.WalkDir(payload, it.ID, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
-			}
-			if d.Type()&fs.ModeSymlink != 0 {
-				return fmt.Errorf("bundled mod %s: symlinks are not allowed (%s)", it.ID, p)
 			}
 			if d.IsDir() {
 				return nil
 			}
-			rel, err := filepath.Rel(base, p)
-			if err != nil {
+			if !d.Type().IsRegular() {
+				return fmt.Errorf("only regular files are allowed (%s)", p)
+			}
+			rel := strings.TrimPrefix(p, it.ID+"/")
+			if !filepath.IsLocal(filepath.FromSlash(rel)) || !inLayout(rel, s.M.Mods.Layout) {
+				return fmt.Errorf("%s is outside mods.layout %v", rel, s.M.Mods.Layout)
+			}
+			gameDir := s.Roots.Dirs["GAME_DIR"]
+			target := filepath.Join(gameDir, filepath.FromSlash(rel))
+			if err := checkModTarget(gameDir, target); err != nil {
 				return err
 			}
-			rel = filepath.ToSlash(rel)
-			if !inLayout(rel, s.M.Mods.Layout) {
-				return fmt.Errorf("bundled mod %s: %s is outside mods.layout %v", it.ID, rel, s.M.Mods.Layout)
+			key := strings.ToLower(target)
+			if seen[key] {
+				return fmt.Errorf("duplicate mod target %s", target)
 			}
-			target := filepath.Join(s.Roots.Dirs["GAME_DIR"], filepath.FromSlash(rel))
-			if !manifest.Within(s.Roots.Dirs["GAME_DIR"], target) {
-				return fmt.Errorf("bundled mod %s: %s escapes the game directory", it.ID, rel)
-			}
-			content, err := os.ReadFile(p)
+			seen[key] = true
+			content, err := fs.ReadFile(payload, p)
 			if err != nil {
 				return err
 			}
@@ -267,15 +305,44 @@ func (s *Session) planMods(current func(string) ([]byte, error)) ([]Action, erro
 			if err != nil {
 				return err
 			}
-			acts = append(acts, Action{Kind: "mod", Src: "mods/" + it.ID + "/" + rel, Target: target, Format: "opaque",
+			acts = append(acts, Action{Kind: "mod", Src: source + " mods/" + p, Target: target, Format: "opaque",
 				Strategy: "replace", Content: content, Change: change(old, content, target, false)})
 			return nil
 		})
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s mod %s: %w", source, it.ID, err)
+		}
+		if source == "staged" {
+			if len(acts) == before {
+				return nil, fmt.Errorf("staged mod %s: no files", it.ID)
+			}
+			stagedCount++
 		}
 	}
+	if staged != nil && stagedCount == 0 {
+		return nil, fmt.Errorf("no linked mod payloads found in %s", s.ModPayloads)
+	}
 	return acts, nil
+}
+
+func checkModTarget(root, target string) error {
+	root = filepath.Clean(root)
+	if !manifest.Within(root, target) {
+		return fmt.Errorf("mod target escapes the game directory: %s", target)
+	}
+	for p := target; p != root; p = filepath.Dir(p) {
+		info, err := os.Lstat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if (p == target && !info.Mode().IsRegular()) || (p != target && !info.IsDir()) {
+			return fmt.Errorf("mod target has a symlink or unexpected file type: %s", p)
+		}
+	}
+	return nil
 }
 
 func inLayout(rel string, layout []string) bool {
@@ -333,7 +400,7 @@ func (s *Session) PrintPlan(variant string, acts []Action) {
 			}
 		}
 	}
-	if s.M.Mods != nil {
+	if s.M.Mods != nil && s.ModPayloads == "" {
 		var links []manifest.Mod
 		for _, it := range s.M.Mods.Items {
 			if it.Distribute == "link" {

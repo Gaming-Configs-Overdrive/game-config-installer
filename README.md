@@ -2,7 +2,7 @@
 
 > [Deutsche Readme Version hier](./README.de.md)
 
-`gco-install` applies the configs and bundled mods of a
+`gco-install` applies the configs and prepared mods of a
 [Gaming-Configs-Overdrive](https://github.com/Gaming-Configs-Overdrive) game repo.
 It reads the repo's `game.yml`, finds the game, shows a plan, backs up every file it
 touches and can undo the last install exactly. It ships in every game's
@@ -27,12 +27,32 @@ gco-install [install|restore|status|detect] [flags]
   --dry-run          show the plan only
   --game-dir PATH    game folder, skips store detection
   --manifest PATH    game.yml (default: next to the binary, else current directory)
+  --mod-payloads DIR extracted linked mods grouped by mod ID
   --store S          only steam | epic | gog | xbox
   --steam-user ID    Steam userdata id when several accounts exist
   --yes              no questions
 ```
 
 Exit codes: `0` ok, `1` error, `2` usage, `3` game not found, `4` game running, `5` aborted.
+
+## Install linked mods
+
+Download linked mods from their original sources or use the game's staging
+helper when provided. Under a separate directory, extract each mod into a
+folder named after its ID from `game.yml`, with paths relative to the game root.
+For example, `payloads/example-mod/mods/ExampleMod/plugin.dll` is installed at
+`{GAME_DIR}/mods/ExampleMod/plugin.dll`.
+
+```text
+gco-install install --mod-payloads payloads --dry-run
+gco-install install --mod-payloads payloads
+```
+
+Supply every required linked mod. A missing optional mod is skipped. The plan
+rejects files outside `mods.layout`, symlinks and conflicting destinations.
+Installation and restore use the regular backups. Follow the game README for
+loader prerequisites and mod activation. Without the flag, linked mods are
+shown as source links.
 
 ## What it does
 
@@ -51,7 +71,7 @@ Exit codes: `0` ok, `1` error, `2` usage, `3` game not found, `4` game running, 
    inside the root of its variable; `src` must stay inside the manifest folder.
 3. **Plan**: per file target, strategy, new/modify, and warnings (`cloudSynced`,
    `survivesPatch: false`, `onlineRisk`, `readOnly`), plus launch options, Linux notes
-   and the mods you have to download yourself (`distribute: link`).
+   and staged mods or their source links (`distribute: link`).
 4. **Apply** (after confirmation, refused while a process from `processes` runs):
    backup to `<state>/backups/<timestamp>/`, record in `<state>/state.json`, atomic write
    (temp file + rename), read-only flag as in the manifest, SHA-256 verification. Any
